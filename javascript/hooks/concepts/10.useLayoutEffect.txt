@@ -1,0 +1,246 @@
+useLayoutEffect — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useLayoutEffect is identical to useEffect in API, but runs synchronously
+AFTER DOM updates and BEFORE the browser paints the screen.
+
+Syntax:
+  useLayoutEffect(() => {
+    // measure DOM / sync layout
+    return () => { /* cleanup */ };
+  }, [deps]);
+
+
+--------------------------------------------------------------------------------
+RENDER PIPELINE (WHERE IT FITS)
+--------------------------------------------------------------------------------
+
+1. Render     → React computes virtual DOM
+2. Commit     → React updates real DOM
+3. useLayoutEffect runs  → synchronous, blocks paint
+4. Browser paints        → user sees pixels
+5. useEffect runs        → asynchronous after paint
+
+Interview line:
+  "useLayoutEffect runs before paint; useEffect runs after paint."
+
+
+--------------------------------------------------------------------------------
+useLayoutEffect vs useEffect (MOST ASKED)
+--------------------------------------------------------------------------------
+
+                    useLayoutEffect          useEffect
+--------------------------------------------------------------------------------
+Timing              Before paint             After paint
+Blocks paint?       Yes (sync)               No
+User sees flicker?  Avoided if fixing layout  Possible 1-frame flash
+Use for             DOM measure, scroll,      Fetch, subscriptions,
+                    focus, tooltip position   analytics, timers
+Default choice?     No — use sparingly       Yes — default for side effects
+
+
+Rule: Start with useEffect. Reach for useLayoutEffect only when you see
+visual flicker or need DOM measurements before user sees the frame.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 1 — TOOLTIP POSITION (CLASSIC)
+--------------------------------------------------------------------------------
+
+function Tooltip({ anchorRef, children }) {
+  const tooltipRef = useRef(null);
+  const [style, setStyle] = useState({ top: 0, left: 0 });
+
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+    const tip = tooltipRef.current;
+    if (!anchor || !tip) return;
+
+    const rect = anchor.getBoundingClientRect();
+    setStyle({
+      top: rect.bottom + 8,
+      left: rect.left + rect.width / 2 - tip.offsetWidth / 2,
+    });
+  }, [anchorRef, children]);
+
+  return <div ref={tooltipRef} style={{ position: "fixed", ...style }}>{children}</div>;
+}
+
+With useEffect: tooltip may flash at (0,0) then jump → flicker.
+With useLayoutEffect: position correct before first paint.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 2 — MEASURE HEIGHT FOR ANIMATION
+--------------------------------------------------------------------------------
+
+function Accordion({ open, children }) {
+  const ref = useRef(null);
+  const [height, setHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    if (open && ref.current) {
+      setHeight(ref.current.scrollHeight);
+    } else {
+      setHeight(0);
+    }
+  }, [open]);
+
+  return (
+    <div style={{ height, overflow: "hidden", transition: "height 0.3s" }}>
+      <div ref={ref}>{children}</div>
+    </div>
+  );
+}
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 3 — RESTORE SCROLL POSITION
+--------------------------------------------------------------------------------
+
+function ChatMessages({ messages }) {
+  const containerRef = useRef(null);
+  const prevLength = useRef(messages.length);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    if (messages.length > prevLength.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    prevLength.current = messages.length;
+  }, [messages]);
+
+  return <div ref={containerRef}>{/* messages */}</div>;
+}
+
+Scroll happens before paint → no visible jump to wrong scroll position.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 4 — AUTO-FOCUS INPUT
+--------------------------------------------------------------------------------
+
+function Modal({ open }) {
+  const inputRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  return open ? <input ref={inputRef} /> : null;
+}
+
+Focus before paint → user never sees unfocused field flash.
+
+
+--------------------------------------------------------------------------------
+SAME API AS useEffect
+--------------------------------------------------------------------------------
+
+- Dependency array rules identical: [], [a,b], missing
+- Cleanup runs same way: before re-run and on unmount
+- Stale closure risks identical — include correct deps
+- Strict Mode double invoke in dev (like useEffect)
+
+
+--------------------------------------------------------------------------------
+SSR WARNING (INTERVIEW BONUS)
+--------------------------------------------------------------------------------
+
+useLayoutEffect does nothing on server (no DOM). React warns:
+  "useLayoutEffect does nothing on the server..."
+
+Fixes for SSR / Next.js:
+  - useEffect instead if paint timing doesn't matter
+  - dynamic import with ssr: false for client-only component
+  - useIsomorphicLayoutEffect pattern (useLayout on client, useEffect on server)
+
+  const useIsoLayoutEffect =
+    typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+
+--------------------------------------------------------------------------------
+WHEN TO USE
+--------------------------------------------------------------------------------
+
+- Measure DOM (width, height, position) to set state for layout
+- Tooltips, popovers, dropdowns anchoring
+- Scroll sync (chat, infinite list at bottom)
+- Focus / selection before paint
+- Canvas draw sync with DOM size before visible frame
+
+
+--------------------------------------------------------------------------------
+WHEN NOT TO USE
+--------------------------------------------------------------------------------
+
+1. Data fetching — use useEffect (don't block paint)
+2. Subscriptions / WebSockets — useEffect
+3. Analytics — useEffect
+4. "Just in case" on every component — blocks rendering
+5. Server-rendered pages without isomorphic guard
+
+
+--------------------------------------------------------------------------------
+PERFORMANCE NOTE
+--------------------------------------------------------------------------------
+
+useLayoutEffect is synchronous and blocks browser paint.
+Heavy work here delays what user sees — keep it fast (measure, setState minimal).
+Prefer CSS when possible (no JS measure needed).
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useLayoutEffect has the same API as useEffect but runs after DOM commit and
+before paint. I use it when I need to measure or mutate DOM layout so the user
+doesn't see a flicker — tooltips, scroll restore, focus. For fetch and
+subscriptions I use useEffect. Default to useEffect; useLayoutEffect only when
+visual sync requires it."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. Timing — after commit, before paint vs useEffect after paint
+2. Problem — one-frame flash when DOM-dependent state updates late
+3. Use cases — measure, position, scroll, focus
+4. Cost — synchronous, blocks paint — keep work tiny
+5. SSR — warning on server; isomorphic pattern or useEffect
+6. Same deps/cleanup rules as useEffect
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Can I replace all useEffect with useLayoutEffect?
+A: No — you'd block paint unnecessarily and slow the app.
+
+Q: Difference in cleanup timing?
+A: Same idea — cleanup before next layout effect and on unmount.
+
+Q: React 18 Concurrent?
+A: Still runs before paint for committed DOM; understand flicker fix use case.
+
+Q: useInsertionEffect?
+A: Runs before layout, for CSS-in-JS inject — rarer interview topic.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  useEffect       → "after user might see something, sync with world"
+  useLayoutEffect → "DOM is ready but paint hasn't happened — fix layout first"
+
+useLayoutEffect = "useEffect, but before the user sees the frame"

@@ -1,0 +1,211 @@
+useDebugValue — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useDebugValue displays a custom label for your hook in React DevTools.
+It is for debugging only — it does not affect UI, state, or production behavior.
+
+Syntax:
+  useDebugValue(value);
+  useDebugValue(value, formatFunction);
+
+
+--------------------------------------------------------------------------------
+WHERE IT WORKS
+--------------------------------------------------------------------------------
+
+Intended for CUSTOM HOOKS (useOnlineStatus, useForm, useFetch, etc.)
+
+  function useOnlineStatus() {
+    const [online, setOnline] = useState(navigator.onLine);
+    useDebugValue(online ? "Online" : "Offline");
+    return online;
+  }
+
+In React DevTools → Components → select component using the hook
+→ Hooks section shows:  useOnlineStatus: "Online"
+
+NOT for replacing console.log in every component.
+NOT visible to end users in the browser UI.
+
+
+--------------------------------------------------------------------------------
+BASIC EXAMPLE
+--------------------------------------------------------------------------------
+
+function useCounter(initial = 0) {
+  const [count, setCount] = useState(initial);
+
+  useDebugValue(count);
+
+  const increment = () => setCount(c => c + 1);
+  return { count, increment };
+}
+
+// DevTools shows: useCounter: 5
+
+
+--------------------------------------------------------------------------------
+WITH FORMATTER (LAZY / EXPENSIVE FORMATTING)
+--------------------------------------------------------------------------------
+
+function useCounter(initial = 0) {
+  const [count, setCount] = useState(initial);
+
+  useDebugValue(count, (c) => `Count: ${c}`);
+
+  return { count, increment: () => setCount(c => c + 1) };
+}
+
+Second argument runs only when DevTools is open (performance optimization).
+
+
+--------------------------------------------------------------------------------
+REAL-WORLD USE CASES
+--------------------------------------------------------------------------------
+
+1. useForm — show { dirty, valid, fieldCount } in DevTools
+2. useFetch — show "loading" | "error" | "success (42 items)"
+3. useLocalStorage — show parsed key + value preview
+4. useMediaQuery — show "(min-width: 768px): true"
+5. useReducer — show last action type + state snapshot
+
+
+--------------------------------------------------------------------------------
+EXAMPLE — useOnlineStatus
+--------------------------------------------------------------------------------
+
+function useOnlineStatus() {
+  const [online, setOnline] = useState(navigator.onLine);
+
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+
+  useDebugValue(online ? "Online" : "Offline");
+
+  return online;
+}
+
+
+--------------------------------------------------------------------------------
+EXAMPLE — useFetch status
+--------------------------------------------------------------------------------
+
+function useFetch(url: string) {
+  const [data, setData] = useState(null);
+  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+
+  useEffect(() => {
+    setStatus("loading");
+    fetch(url)
+      .then(r => r.json())
+      .then(d => { setData(d); setStatus("done"); })
+      .catch(() => setStatus("error"));
+  }, [url]);
+
+  useDebugValue(status, s => {
+    if (s === "done") return `Done (${Array.isArray(data) ? data.length : "ok"})`;
+    return s;
+  });
+
+  return { data, status };
+}
+
+
+--------------------------------------------------------------------------------
+RULES & LIMITATIONS
+--------------------------------------------------------------------------------
+
+1. Dev-only purpose — stripped or no-op in production builds (no user impact)
+2. Does NOT trigger re-renders
+3. Does NOT replace proper logging/monitoring (Sentry, Datadog)
+4. Best inside custom hooks — convention; rarely needed in plain components
+5. Value can be any type DevTools can display (string most common)
+
+
+--------------------------------------------------------------------------------
+useDebugValue vs console.log (INTERVIEW)
+--------------------------------------------------------------------------------
+
+console.log:
+  - Runs every time you call it (unless you guard)
+  - Clutters console
+  - Hard to tie to specific hook instance in DevTools tree
+
+useDebugValue:
+  - Appears next to hook in React DevTools inspector
+  - Formatter lazy when DevTools closed
+  - Scoped to hook debugging workflow
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useDebugValue lets custom hooks expose a readable debug label in React DevTools.
+It doesn't change app behavior or render output. I use it in reusable hooks like
+useForm or useFetch so developers can see internal state in DevTools without
+console.log spam. An optional formatter runs only when DevTools is open."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. Purpose — improve DX for custom hook authors in DevTools
+2. Where — inside custom hooks, not for end-user UI
+3. API — value + optional format function
+4. Performance — formatter deferred until DevTools inspects
+5. vs console.log — hook-local, structured in DevTools tree
+6. Production — no functional effect on app; debugging aid only
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Can I use it in a normal component?
+A: Yes, but convention and benefit are strongest in shared custom hooks.
+
+Q: Does it show on screen?
+A: No. Only in React DevTools Hooks panel.
+
+Q: React 18/19?
+A: Still supported; same API.
+
+Q: TypeScript?
+A: useDebugValue<T>(value: T, formatter?: (value: T) => any)
+
+
+--------------------------------------------------------------------------------
+WHEN NOT TO USE
+--------------------------------------------------------------------------------
+
+- Every component "just because"
+- Production error tracking (use proper observability)
+- Data you need in UI (use state/props)
+- Replacing tests or Storybook docs
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  Custom hook internal state (complex)
+       ↓
+  useDebugValue("friendly summary")
+       ↓
+  React DevTools shows label next to hook name
+
+useDebugValue = "put a sticky note on my custom hook for developers"

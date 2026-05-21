@@ -1,0 +1,235 @@
+useId — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useId generates a stable, unique ID string per component instance for
+accessibility attributes (id, htmlFor, aria-*), including SSR/hydration safety.
+
+Syntax:
+  const id = useId();
+
+
+--------------------------------------------------------------------------------
+WHAT PROBLEM DOES IT SOLVE?
+--------------------------------------------------------------------------------
+
+Accessible forms need matching id + htmlFor (or aria-labelledby):
+
+  <label htmlFor="email">Email</label>
+  <input id="email" />
+
+Problems without useId:
+
+  1. Hard-coded ids collide when the same component renders twice on the page
+  2. Math.random() or increment counters differ on server vs client → hydration mismatch
+  3. Using array index as id breaks when list order changes
+
+useId gives one unique id per component INSTANCE, stable across renders,
+and consistent between server and client.
+
+
+--------------------------------------------------------------------------------
+BASIC EXAMPLE
+--------------------------------------------------------------------------------
+
+function EmailField() {
+  const id = useId();
+
+  return (
+    <>
+      <label htmlFor={id}>Email</label>
+      <input id={id} type="email" name="email" />
+    </>
+  );
+}
+
+// Render twice on same page:
+<EmailField />
+<EmailField />
+
+// useId returns different ids per instance, e.g. :r1: and :r2:
+// No collision, no manual id="email-1" management
+
+
+--------------------------------------------------------------------------------
+MULTIPLE IDS IN ONE COMPONENT
+--------------------------------------------------------------------------------
+
+function SignupForm() {
+  const emailId = useId();
+  const passwordId = useId();
+
+  return (
+    <form>
+      <label htmlFor={emailId}>Email</label>
+      <input id={emailId} type="email" />
+
+      <label htmlFor={passwordId}>Password</label>
+      <input id={passwordId} type="password" />
+    </form>
+  );
+}
+
+Each useId() call in the same component gets a unique suffix.
+
+
+--------------------------------------------------------------------------------
+aria-describedby (ERROR / HINT TEXT)
+--------------------------------------------------------------------------------
+
+function FieldWithError({ error }: { error?: string }) {
+  const inputId = useId();
+  const errorId = useId();
+
+  return (
+    <>
+      <label htmlFor={inputId}>Username</label>
+      <input
+        id={inputId}
+        aria-invalid={!!error}
+        aria-describedby={error ? errorId : undefined}
+      />
+      {error && <p id={errorId} role="alert">{error}</p>}
+    </>
+  );
+}
+
+Screen readers link input to error message via aria-describedby + matching ids.
+
+
+--------------------------------------------------------------------------------
+REUSABLE FIELD COMPONENT
+--------------------------------------------------------------------------------
+
+function FormField({ label, children }: { label: string; children: React.ReactNode }) {
+  const id = useId();
+
+  return (
+    <div>
+      <label htmlFor={id}>{label}</label>
+      {React.cloneElement(children as React.ReactElement, { id })}
+    </div>
+  );
+}
+
+// Or pass id from parent hook — pattern depends on your design system
+
+
+--------------------------------------------------------------------------------
+useId vs OTHER APPROACHES (INTERVIEW TABLE)
+--------------------------------------------------------------------------------
+
+Approach              SSR safe?   Unique per instance?   Stable across renders?
+--------------------------------------------------------------------------------
+useId()               Yes         Yes                    Yes
+id="hardcoded"        Yes         No (collisions)        Yes
+id={`field-${index}`} Yes         Per list row           Breaks on reorder
+Math.random()         No          Yes                    No
+useState(counter++)   Risky       Yes                    Yes on client only
+
+Interview line:
+  "For SSR apps, useId is the React-recommended way to wire label/input ids."
+
+
+--------------------------------------------------------------------------------
+IMPORTANT RULES
+--------------------------------------------------------------------------------
+
+1. useId is for accessibility IDs — NOT for React keys in lists
+   Keys must come from your data (id, uuid). useId is per component instance.
+
+2. Do NOT slice/prefix useId for keys:
+   // BAD
+   items.map(item => <li key={id + item.id}>)
+
+3. IDs may contain : (e.g. :r1:) — valid in HTML5, fine for getElementById
+
+4. Call useId at top level only (Rules of Hooks) — not inside loops/conditions
+
+5. Stable across re-renders of the SAME instance — changing deps does not apply;
+   useId takes no dependency array
+
+
+--------------------------------------------------------------------------------
+SSR / HYDRATION (BONUS)
+--------------------------------------------------------------------------------
+
+Server render:  useId → :r0:
+Client hydrate: useId → :r0:  (match)
+
+Random id on server vs client → React hydration warning + broken a11y.
+
+useId uses React's internal id pool per tree position so server and client align.
+
+
+--------------------------------------------------------------------------------
+WHEN TO USE
+--------------------------------------------------------------------------------
+
+- label + input association (htmlFor / id)
+- aria-labelledby, aria-describedby, aria-controls
+- Custom combobox / select / modal focus management needing unique ids
+- Design system form primitives used many times on one page
+
+
+--------------------------------------------------------------------------------
+WHEN NOT TO USE
+--------------------------------------------------------------------------------
+
+- React list keys (use data ids)
+- CSS class names or test ids (use explicit testid strategy)
+- Database primary keys (come from API)
+- When you truly have one global static id on the page (rare)
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useId generates a unique, stable string id per component instance for
+accessibility — linking labels to inputs and aria attributes. It's safe for
+SSR because server and client produce matching ids. I don't use it for list
+keys; only for DOM id / aria wiring."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. Purpose — a11y + unique ids per instance
+2. SSR — avoids hydration mismatch vs random/increment hacks
+3. Usage — htmlFor, id, aria-describedby
+4. Multiple calls — multiple unique ids in one component
+5. Not for — keys, styling, business ids
+6. Rules of Hooks — top level only
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Can two components get the same useId value?
+A: No — each component instance gets its own stable id.
+
+Q: Does id change on re-render?
+A: No — same instance, same id for component lifetime.
+
+Q: useId vs uuid library?
+A: uuid works client-side; useId is built-in and hydration-safe without extra deps.
+
+Q: React 18+ only?
+A: Yes — introduced in React 18.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  Component instance mounts → useId() assigns :rX:
+  Re-render → same :rX:
+  Second <EmailField /> on page → different :rY:
+
+useId = "give this component instance a unique name for the accessibility graph"

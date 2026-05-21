@@ -1,0 +1,105 @@
+Multiple API calls + Retry — Interview scenarios
+
+
+--------------------------------------------------------------------------------
+PATTERNS OVERVIEW
+--------------------------------------------------------------------------------
+
+1. Parallel     — Promise.all / allSettled (independent calls)
+2. Sequential   — await chain (2nd needs 1st result)
+3. Race-safe    — AbortController when input changes fast
+4. Retry        — loop + backoff on transient failures
+
+
+--------------------------------------------------------------------------------
+PARALLEL — MULTIPLE APIS
+--------------------------------------------------------------------------------
+
+// all fail fast if one fails
+const [a, b, c] = await Promise.all([fetch(url1), fetch(url2), fetch(url3)]);
+
+// all complete; handle per-result (BEST for dashboards)
+const results = await Promise.allSettled([fetch(url1), fetch(url2), fetch(url3)]);
+results.forEach(r => {
+  if (r.status === "fulfilled") use(r.value);
+  else log(r.reason);
+});
+
+
+--------------------------------------------------------------------------------
+SEQUENTIAL — WATERFALL
+--------------------------------------------------------------------------------
+
+const user = await fetch(`/users/${id}`).then(r => r.json());
+const posts = await fetch(`/posts?userId=${user.id}`).then(r => r.json());
+
+Use when call B needs data from call A.
+Don't parallelize if there is a true dependency.
+
+
+--------------------------------------------------------------------------------
+RACE CONDITION FIX
+--------------------------------------------------------------------------------
+
+useEffect(() => {
+  const controller = new AbortController();
+
+  fetch(url, { signal: controller.signal })
+    .then(r => r.json())
+    .then(setData);
+
+  return () => controller.abort();
+}, [userId]);
+
+When userId changes quickly, old request is aborted → no stale setState.
+
+
+Alternative: ignore flag
+  let cancelled = false;
+  fetch(...).then(d => { if (!cancelled) setData(d); });
+  return () => { cancelled = true; };
+
+
+--------------------------------------------------------------------------------
+RETRY WITH EXPONENTIAL BACKOFF
+--------------------------------------------------------------------------------
+
+async function fetchWithRetry(url, retries = 3) {
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(res.status);
+      return await res.json();
+    } catch (e) {
+      if (i === retries) throw e;
+      await delay(1000 * Math.pow(2, i));  // 1s, 2s, 4s
+    }
+  }
+}
+
+Retry: network errors, 5xx, timeouts
+Don't retry: 4xx (except 429 rate limit), validation errors
+
+
+--------------------------------------------------------------------------------
+REACT + useEffect CHECKLIST
+--------------------------------------------------------------------------------
+
+[ ] AbortController in cleanup
+[ ] Loading + error state
+[ ] Don't setState after unmount (abort or cancelled flag)
+[ ] Retry only transient failures
+[ ] Parallel vs sequential chosen correctly
+[ ] Consider React Query / SWR for cache + retry built-in
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"For multiple APIs I use Promise.allSettled when calls are independent so one
+failure doesn't block others. For dependent calls I await sequentially. When
+the user changes filters fast I abort previous fetch with AbortController to
+avoid race conditions. For flaky networks I retry with exponential backoff on
+5xx/network errors, not on 4xx. I keep loading and error state in the component
+or use React Query for production apps."

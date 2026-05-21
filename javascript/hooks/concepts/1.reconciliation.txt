@@ -1,0 +1,221 @@
+4. What is React reconciliation?
+
+Reconciliation is React’s process of comparing the previous virtual DOM
+with the new virtual DOM and updating only the changed parts in the real DOM.
+
+React does NOT re-render the entire real DOM on every update.
+It builds a new virtual tree, diffs it against the old one, and applies
+the smallest set of DOM mutations needed.
+
+React uses these to decide what to update:
+
+  - component type  (same type → update in place; different type → unmount + mount)
+  - key             (identity of list items across reorders/inserts/deletes)
+  - props           (what changed on an element/component)
+  - state           (triggers a new render → new virtual tree → diff again)
+
+
+--------------------------------------------------------------------------------
+HOW RECONCILIATION WORKS (SIMPLIFIED)
+--------------------------------------------------------------------------------
+
+1. State/props change → React calls your component again (render).
+2. Render returns a new virtual tree (JS objects describing UI).
+3. Reconciler compares new tree vs previous tree (diffing).
+4. Commit phase applies only the necessary changes to the real DOM.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 1 — TEXT UPDATE (MINIMAL DOM CHANGE)
+--------------------------------------------------------------------------------
+
+function Counter() {
+  const [count, setCount] = useState(0);
+
+  return (
+    <button onClick={() => setCount(count + 1)}>
+      {count}
+    </button>
+  );
+}
+
+// Click: count 0 → 1
+
+Previous virtual tree:     <button>0</button>
+New virtual tree:          <button>1</button>
+
+Reconciliation:
+  - Same component type: button
+  - Same structure: one button, one child
+  - Only text child changed: "0" → "1"
+
+Real DOM update:
+  - React updates the text node inside the existing <button>
+  - It does NOT destroy and recreate the whole <button> element
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 2 — SAME TYPE, DIFFERENT PROPS (UPDATE IN PLACE)
+--------------------------------------------------------------------------------
+
+function Toggle() {
+  const [on, setOn] = useState(false);
+
+  return (
+    <button
+      className={on ? "active" : ""}
+      onClick={() => setOn(!on)}
+    >
+      {on ? "ON" : "OFF"}
+    </button>
+  );
+}
+
+// Reconciliation sees:
+//   - type: button (unchanged) → keep DOM node
+//   - className changed → update attribute
+//   - children text changed → update text node
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 3 — DIFFERENT COMPONENT TYPE (UNMOUNT + MOUNT)
+--------------------------------------------------------------------------------
+
+function App() {
+  const [show, setShow] = useState(true);
+
+  return (
+    <div>
+      <button onClick={() => setShow(!show)}>Toggle</button>
+      {show ? <Counter /> : <Timer />}
+    </div>
+  );
+}
+
+// When show flips from true to false:
+
+Previous: <Counter />
+New:      <Timer />
+
+Reconciliation:
+  - Component TYPE changed (Counter → Timer)
+  - React unmounts Counter (runs cleanup, removes its DOM)
+  - React mounts Timer (fresh state, new DOM subtree)
+
+Important: state inside Counter is lost when you switch to Timer.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 4 — WHY `key` MATTERS IN LISTS
+--------------------------------------------------------------------------------
+
+// BAD — no key (or key = index when reordering)
+
+const items = ["Apple", "Banana", "Cherry"];
+
+<ul>
+  {items.map((item, index) => (
+    <li key={index}>{item}</li>
+  ))}
+</ul>
+
+// If you remove "Apple", React reconciles by position:
+//   index 0: "Apple" → "Banana"  (updates text, keeps same DOM node)
+//   index 1: "Banana" → "Cherry"
+//   index 2: "Cherry" → removed
+//
+// Side effect: DOM nodes are reused incorrectly; focus/state on <li>
+// can stick to the wrong row.
+
+
+// GOOD — stable key per item
+
+<ul>
+  {items.map((item) => (
+    <li key={item}>{item}</li>
+  ))}
+</ul>
+
+// Remove "Apple":
+
+Previous:  <li key="Apple">   <li key="Banana">   <li key="Cherry">
+New:       <li key="Banana">  <li key="Cherry">
+
+Reconciliation:
+  - key="Apple" → deleted
+  - key="Banana" → moved/kept (same identity)
+  - key="Cherry" → moved/kept
+
+React correctly removes Apple's node and preserves Banana/Cherry identity.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 5 — REORDER WITH KEY VS INDEX
+--------------------------------------------------------------------------------
+
+// Initial order: [A, B, C] with key={index}
+
+// 0:A  1:B  2:C
+
+// After reverse: [C, B, A] with key={index}
+
+// 0:C  1:B  2:A
+
+// React thinks:
+//   index 0: A → C (update text only)
+//   index 1: B → B (no change)
+//   index 2: C → A (update text only)
+// → unnecessary updates; internal state on rows can be wrong.
+
+// With stable keys (id):
+
+// key=A, key=B, key=C  →  key=C, key=B, key=A
+
+// React moves existing DOM nodes instead of rewriting content blindly.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 6 — STATE BATCHING STILL PRODUCES ONE RECONCILIATION
+--------------------------------------------------------------------------------
+
+function App() {
+  const [count, setCount] = useState(0);
+
+  const handleClick = () => {
+    setCount((prev) => prev + 1);
+    setCount((prev) => prev + 1);
+    setCount((prev) => prev + 1);
+  };
+
+  return <button onClick={handleClick}>{count}</button>;
+}
+
+// One click → count goes 0 → 3 (not 1)
+
+// React 18 batches these updates in the same event:
+//   - One re-render
+//   - One new virtual tree
+//   - One reconciliation pass
+//   - One commit to the DOM
+
+
+--------------------------------------------------------------------------------
+RULES OF THUMB
+--------------------------------------------------------------------------------
+
+1. Same element type + same position → update props/children in place.
+2. Different element type → tear down old subtree, build new one.
+3. Always use stable, unique keys for dynamic lists (id, not random index on reorder).
+4. Changing key on a component forces React to treat it as a new instance (state reset).
+5. Reconciliation is fast because it’s in-memory (virtual DOM); real DOM writes are minimized.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+render()     →  "What should the UI look like?"
+reconcile()  →  "What changed compared to last time?"
+commit()     →  "Apply only those changes to the browser DOM"
+
+Reconciliation = React’s diffing algorithm that connects render to commit.

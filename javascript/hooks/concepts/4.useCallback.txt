@@ -1,0 +1,235 @@
+useCallback — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useCallback caches a FUNCTION reference between re-renders.
+It returns the same function instance until dependencies change.
+
+Syntax:
+  const fn = useCallback(() => { doSomething(a); }, [a]);
+
+
+--------------------------------------------------------------------------------
+useMemo vs useCallback (INTERVIEW FAVORITE)
+--------------------------------------------------------------------------------
+
+useMemo     → memoizes a VALUE    (object, array, number, filtered list)
+useCallback → memoizes a FUNCTION (event handler, callback prop)
+
+Equivalent mental model:
+  useCallback(fn, deps)  ≈  useMemo(() => fn, deps)
+
+useCallback is syntax sugar when the cached thing is a function.
+
+
+--------------------------------------------------------------------------------
+WHAT PROBLEM DOES IT SOLVE?
+--------------------------------------------------------------------------------
+
+In JavaScript, every render creates new function references:
+
+  const handleClick = () => setCount(c => c + 1);  // new function each time
+
+React.memo compares props with shallow equality (Object.is).
+If onClick is a new reference every render → memoized child ALWAYS re-renders.
+
+useCallback returns the SAME function reference when deps are unchanged.
+
+
+--------------------------------------------------------------------------------
+WHEN TO USE
+--------------------------------------------------------------------------------
+
+1. Passing callbacks to React.memo children
+2. Passing callbacks to optimized list items (virtualized lists)
+3. useEffect / useMemo dependency arrays that need a stable function
+4. Custom hooks that return callbacks consumed by memoized components
+
+
+--------------------------------------------------------------------------------
+WHEN NOT TO USE
+--------------------------------------------------------------------------------
+
+1. Callback not passed to memoized children — no benefit
+2. Child re-renders anyway because other props change every time
+3. Cheap handlers on native DOM elements (<button onClick={...}>) — usually fine without
+4. Premature optimization — profile first
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 1 — STABLE HANDLER FOR memo CHILD
+--------------------------------------------------------------------------------
+
+function Parent() {
+  const [count, setCount] = useState(0);
+  const [text, setText] = useState("");
+
+  // BAD: new function every render
+  const handleNotify = () => alert("Hi");
+
+  // GOOD: same function reference until deps change
+  const handleNotify = useCallback(() => alert("Hi"), []);
+
+  return (
+    <>
+      <input value={text} onChange={e => setText(e.target.value)} />
+      <button onClick={() => setCount(c => c + 1)}>{count}</button>
+      <MemoChild onNotify={handleNotify} />
+    </>
+  );
+}
+
+const MemoChild = React.memo(({ onNotify }) => {
+  console.log("MemoChild render");
+  return <button onClick={onNotify}>Notify</button>;
+});
+
+// Typing in input re-renders Parent.
+// With useCallback([]), MemoChild does NOT re-render (onNotify stable).
+// Without useCallback, MemoChild re-renders on every keystroke.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 2 — DEPENDENCIES MATTER
+--------------------------------------------------------------------------------
+
+function Parent() {
+  const [count, setCount] = useState(0);
+
+  const logCount = useCallback(() => {
+    console.log(count);  // closes over count
+  }, [count]);  // MUST include count — or you get stale closure
+
+  return <MemoChild onLog={logCount} />;
+}
+
+Interview line:
+  "useCallback does not magically read latest state — deps must include values
+   the function uses, same as useEffect."
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 3 — STALE CLOSURE TRAP
+--------------------------------------------------------------------------------
+
+// BUG
+const logCount = useCallback(() => {
+  console.log(count);
+}, []);  // count frozen at initial value (0)
+
+// FIX
+const logCount = useCallback(() => {
+  console.log(count);
+}, [count]);
+
+// OR use functional update / ref if you want stable identity without count in deps
+const logLatest = useCallback(() => {
+  console.log(countRef.current);
+}, []);
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 4 — useCallback + useMemo + React.memo TOGETHER
+--------------------------------------------------------------------------------
+
+function Parent({ items }) {
+  const [query, setQuery] = useState("");
+
+  const filtered = useMemo(
+    () => items.filter(i => i.name.includes(query)),
+    [items, query]
+  );
+
+  const onSelect = useCallback((id: string) => {
+    console.log("selected", id);
+  }, []);
+
+  return <MemoList items={filtered} onSelect={onSelect} />;
+}
+
+const MemoList = React.memo(function MemoList({ items, onSelect }) {
+  return items.map(i => (
+    <MemoRow key={i.id} item={i} onSelect={onSelect} />
+  ));
+});
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 5 — LIST ITEMS (WHY IT MATTERS)
+--------------------------------------------------------------------------------
+
+// Without useCallback, every Row gets new onSelect → all rows re-render
+items.map(item => (
+  <Row key={item.id} item={item} onSelect={() => select(item.id)} />
+));
+
+// With useCallback + item.id passed at click time
+const onSelect = useCallback((id: string) => select(id), [select]);
+items.map(item => (
+  <Row key={item.id} item={item} onSelect={onSelect} />
+));
+
+
+--------------------------------------------------------------------------------
+COMMON MISTAKES
+--------------------------------------------------------------------------------
+
+1. useCallback on parent but child NOT wrapped in React.memo → no win
+2. Empty deps [] while using props/state inside → stale closure
+3. Putting unstable objects in deps → callback recreated every render anyway
+4. Thinking useCallback prevents parent re-render — it does NOT
+5. Inline arrow in JSX still creates new function:
+     <Child onClick={() => foo()} />  // defeats useCallback on a variable passed elsewhere
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useCallback memoizes a function reference between re-renders so dependents
+with shallow compare — like React.memo children — don't re-render when only
+unrelated parent state changed. It's the function version of useMemo. I use it
+with memoized children or as stable effect deps, not on every handler by default."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. Problem: new function identity every render breaks memo optimization
+2. Solution: useCallback returns same reference if deps unchanged
+3. Pair with React.memo on child; optional useMemo for data props
+4. Deps must list closed-over values — stale closure risk with []
+5. Not for every onClick — only when profiling or memo chain needs it
+6. useCallback(fn, deps) equivalent to useMemo(() => fn, deps)
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Does useCallback make the function faster?
+A: No. It avoids recreating the reference; execution speed is the same.
+
+Q: Can I skip useCallback if I use React.memo on parent instead?
+A: memo on parent doesn't help child props. Stabilize what you PASS down.
+
+Q: React 19 Compiler?
+A: May auto-memoize; still explain the manual pattern for interviews.
+
+Q: useCallback vs defining function outside component?
+A: Outer function is stable but can't access props/state without passing args.
+   useCallback is for closures over component scope.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  Every render:  () => {}  creates NEW function (new reference)
+  useCallback:   same reference until deps change
+
+useCallback = "remember this FUNCTION until inputs change"

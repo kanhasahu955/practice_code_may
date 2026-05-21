@@ -1,0 +1,245 @@
+useDeferredValue — Deep dive (interview-ready)
+
+Note: React hook is spelled useDeferredValue (not "differed").
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useDeferredValue returns a deferred version of a value that may lag behind
+the latest value while React works on urgent updates first (e.g. typing).
+
+Syntax:
+  const deferredQuery = useDeferredValue(query);
+
+
+--------------------------------------------------------------------------------
+WHAT PROBLEM DOES IT SOLVE?
+--------------------------------------------------------------------------------
+
+User types fast in a search box → state updates every keystroke → expensive
+list filter runs → UI feels frozen / input lags.
+
+You want:
+  - Input stays instant (urgent)
+  - Heavy list update can wait (non-urgent)
+
+useDeferredValue tells React: "this value can be stale briefly; prioritize
+keyboard/paint first, then update consumers of the deferred value."
+
+
+--------------------------------------------------------------------------------
+BASIC PATTERN — SEARCH + HEAVY LIST
+--------------------------------------------------------------------------------
+
+function SearchPage({ items }) {
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+
+  const filtered = useMemo(
+    () => items.filter(i => i.name.includes(deferredQuery)),
+    [items, deferredQuery]
+  );
+
+  const isStale = query !== deferredQuery;
+
+  return (
+    <>
+      <input value={query} onChange={e => setQuery(e.target.value)} />
+      <List items={filtered} style={{ opacity: isStale ? 0.6 : 1 }} />
+    </>
+  );
+}
+
+Flow:
+  1. User types "r" → query = "r" immediately (input responsive)
+  2. deferredQuery may still be "" briefly
+  3. React finishes urgent work, then updates deferredQuery to "r"
+  4. useMemo filter runs with deferred value
+
+
+--------------------------------------------------------------------------------
+isStale PATTERN (UX)
+--------------------------------------------------------------------------------
+
+const isStale = query !== deferredQuery;
+
+Use to show:
+  - Faded list / skeleton while deferred value catches up
+  - "Updating..." indicator
+  - Disable actions on stale data
+
+Interview line:
+  "I compare raw value vs deferred value to show the UI is behind but still
+   responsive — better perceived performance than blocking the main thread."
+
+
+--------------------------------------------------------------------------------
+useDeferredValue vs useTransition (INTERVIEW FAVORITE)
+--------------------------------------------------------------------------------
+
+useDeferredValue:
+  - You have a VALUE (often from props or state) that downstream work uses
+  - Defer how fast that value propagates to expensive children
+  - Good when you don't control the state setter (value comes from parent)
+
+useTransition:
+  - You wrap a STATE UPDATE in startTransition(() => setState(...))
+  - Marks the update as non-urgent transition
+  - isPending flag for loading UI
+
+  const [isPending, startTransition] = useTransition();
+  startTransition(() => setQuery(e.target.value));
+
+Often solve similar "keep UI snappy" problems — different API shape.
+
+Rule of thumb:
+  - Deferring a value you already have → useDeferredValue
+  - Deferring your own setState batch → useTransition
+
+
+--------------------------------------------------------------------------------
+useDeferredValue vs DEBOUNCE (INTERVIEW)
+--------------------------------------------------------------------------------
+
+Debounce (lodash / setTimeout):
+  - Fixed delay (300ms) before updating
+  - You manage timer cleanup
+  - Predictable wait time
+
+useDeferredValue:
+  - No fixed ms — React schedules based on urgency / idle time
+  - Integrated with Concurrent React
+  - Adapts to device load
+
+Interview line:
+  "Debounce is time-based; useDeferredValue is priority-based. I pick debounce
+   when I need exact delay; useDeferredValue when I want React to schedule
+   non-urgent work cooperatively."
+
+
+--------------------------------------------------------------------------------
+REQUIREMENTS
+--------------------------------------------------------------------------------
+
+- React 18+ with Concurrent features enabled (default in createRoot)
+- Best with expensive renders downstream (memoized lists, charts)
+- Pair with useMemo on derived data from deferred value
+- Works with Suspense boundaries (deferred value can wait for suspended tree)
+
+
+--------------------------------------------------------------------------------
+EXAMPLE — DEFERRED PROP FROM PARENT
+--------------------------------------------------------------------------------
+
+function Parent() {
+  const [text, setText] = useState("");
+  return <Child query={text} />;
+}
+
+function Child({ query }: { query: string }) {
+  const deferredQuery = useDeferredValue(query);
+  return <ExpensiveList query={deferredQuery} />;
+}
+
+Child doesn't own query state but still defers work — useful for reusable
+slow components.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE — WITH Suspense
+--------------------------------------------------------------------------------
+
+const deferredQuery = useDeferredValue(query);
+
+return (
+  <Suspense fallback={<Spinner />}>
+    <SearchResults query={deferredQuery} />
+  </Suspense>
+);
+
+Deferred value can keep showing old results until new data ready (with stale UI).
+
+
+--------------------------------------------------------------------------------
+WHEN TO USE
+--------------------------------------------------------------------------------
+
+1. Live search over large lists / tables
+2. Heavy charts recalculating on slider/input
+3. Any input where typing must stay smooth but derived UI is expensive
+4. Child receives fast-changing prop and render is costly
+
+
+--------------------------------------------------------------------------------
+WHEN NOT TO USE
+--------------------------------------------------------------------------------
+
+1. Cheap renders — no benefit
+2. You need exact 300ms delay (use debounce)
+3. Every update must be instant and consistent (financial tick-by-tick)
+4. Replacing proper virtualization / pagination / server-side search alone
+
+
+--------------------------------------------------------------------------------
+COMMON MISTAKES
+--------------------------------------------------------------------------------
+
+1. Not memoizing expensive child → still re-renders too often
+2. Using deferred value for the input itself → input would lag (wrong)
+   → defer downstream only; keep query state immediate
+3. Forgetting isStale UX → user thinks app is broken
+4. Expecting fixed delay like debounce
+5. Spelling: useDeferredValue not useDifferedValue
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useDeferredValue returns a lagged copy of a value so React can prioritize
+urgent updates like typing before expensive work like filtering a big list.
+I keep fast state for the input and pass the deferred value to useMemo or
+memoized children. I show stale UI when query !== deferredQuery. It's React
+18 concurrent scheduling — similar goal to debounce but priority-based, not
+a fixed timer."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. Problem — fast input + slow derived UI blocks interaction
+2. Solution — defer propagation of value to non-urgent render pass
+3. Pattern — immediate state + useDeferredValue + useMemo filter + isStale
+4. vs useTransition — value deferral vs wrapping setState
+5. vs debounce — scheduler vs fixed delay
+6. Needs expensive subtree to be worth it; React 18+
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Does it skip renders?
+A: It defers updating the deferred value's consumers; React may show stale UI first.
+
+Q: Production only?
+A: Works in dev and prod with createRoot (concurrent mode).
+
+Q: With useMemo?
+A: Yes — useMemo(() => expensive(deferredQuery), [deferredQuery]).
+
+Q: Multiple deferred values?
+A: Yes — defer multiple props independently.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  query (urgent)     →  input shows immediately
+  deferredQuery      →  list catches up when React has time
+
+useDeferredValue = "use this slightly old value so the UI stays smooth"

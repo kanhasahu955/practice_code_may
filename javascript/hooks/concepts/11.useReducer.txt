@@ -1,0 +1,257 @@
+useReducer — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useReducer manages complex state with a reducer function (state, action) => newState,
+similar to Redux, instead of many useState setters.
+
+Syntax:
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatch] = useReducer(reducer, initialArg, initFunction);
+
+
+--------------------------------------------------------------------------------
+CORE PIECES
+--------------------------------------------------------------------------------
+
+1. State      — current object/value
+2. Action     — { type: "ADD_TODO", payload: "Buy milk" }
+3. Reducer    — pure function: (state, action) => newState
+4. dispatch   — sends action to reducer
+
+
+--------------------------------------------------------------------------------
+BASIC COUNTER
+--------------------------------------------------------------------------------
+
+const initialState = { count: 0 };
+
+function reducer(state, action) {
+  switch (action.type) {
+    case "increment":
+      return { count: state.count + 1 };
+    case "decrement":
+      return { count: state.count - 1 };
+    case "reset":
+      return initialState;
+    default:
+      throw new Error(`Unknown action: ${action.type}`);
+  }
+}
+
+function Counter() {
+  const [state, dispatch] = useReducer(reducer, initialState);
+
+  return (
+    <>
+      <p>{state.count}</p>
+      <button onClick={() => dispatch({ type: "increment" })}>+</button>
+      <button onClick={() => dispatch({ type: "decrement" })}>-</button>
+      <button onClick={() => dispatch({ type: "reset" })}>Reset</button>
+    </>
+  );
+}
+
+
+--------------------------------------------------------------------------------
+TODO LIST (TYPICAL INTERVIEW EXAMPLE)
+--------------------------------------------------------------------------------
+
+const initialState = { todos: [], filter: "all" };
+
+function reducer(state, action) {
+  switch (action.type) {
+    case "ADD":
+      return {
+        ...state,
+        todos: [...state.todos, { id: Date.now(), text: action.payload, done: false }],
+      };
+    case "TOGGLE":
+      return {
+        ...state,
+        todos: state.todos.map(t =>
+          t.id === action.payload ? { ...t, done: !t.done } : t
+        ),
+      };
+    case "SET_FILTER":
+      return { ...state, filter: action.payload };
+    default:
+      return state;
+  }
+}
+
+
+--------------------------------------------------------------------------------
+LAZY INITIALIZATION
+--------------------------------------------------------------------------------
+
+function init(initialCount) {
+  return { count: initialCount };
+}
+
+function reducer(state, action) { /* ... */ }
+
+const [state, dispatch] = useReducer(reducer, 10, init);
+// init(10) runs once to build initial state — good for expensive setup
+
+
+--------------------------------------------------------------------------------
+REDUCER RULES (MUST BE PURE)
+--------------------------------------------------------------------------------
+
+- No API calls inside reducer
+- No setTimeout / side effects
+- No mutating state — return new object/array
+- Same (state, action) → same result always
+
+Side effects go in useEffect; dispatch actions from handlers/effects.
+
+
+--------------------------------------------------------------------------------
+dispatch BEHAVIOR
+--------------------------------------------------------------------------------
+
+- dispatch(action) schedules state update (like setState)
+- React batches multiple dispatches in events (React 18+)
+- dispatch identity is stable — safe in useEffect deps
+
+  useEffect(() => {
+    dispatch({ type: "LOADED", payload: data });
+  }, [data]);  // dispatch stable, data in deps
+
+
+--------------------------------------------------------------------------------
+useReducer vs useState (INTERVIEW FAVORITE)
+--------------------------------------------------------------------------------
+
+useState:
+  + Simple independent values (count, name, isOpen)
+  + Less boilerplate for 1–2 fields
+  - Many related setters get messy
+
+useReducer:
+  + Many related state fields updated together
+  + Complex transitions (wizard steps, form steps)
+  + Predictable updates via action types
+  + Easier to test reducer in isolation
+  + Next step toward Redux pattern
+
+Interview line:
+  "If I have 3+ related pieces of state or complex update logic, I reach for
+   useReducer. For a single boolean or number, useState is enough."
+
+
+--------------------------------------------------------------------------------
+useReducer vs REDUX (INTERVIEW)
+--------------------------------------------------------------------------------
+
+useReducer:
+  - Local to one component (or pass dispatch via context)
+  - No global store, middleware, DevTools by default
+  - Good for component-level complex state
+
+Redux / Zustand:
+  - Global app state, many components subscribe
+  - Middleware, persistence, time-travel DevTools
+  - Good for auth, cart, app-wide entities
+
+Pattern: useReducer inside Context Provider = mini-Redux for a feature
+
+
+--------------------------------------------------------------------------------
+CONTEXT + useReducer (COMMON PATTERN)
+--------------------------------------------------------------------------------
+
+const CartContext = createContext(null);
+
+function cartReducer(state, action) { /* ... */ }
+
+function CartProvider({ children }) {
+  const [state, dispatch] = useReducer(cartReducer, { items: [] });
+  const value = useMemo(() => ({ state, dispatch }), [state]);
+  return (
+    <CartContext.Provider value={value}>{children}</CartContext.Provider>
+  );
+}
+
+
+--------------------------------------------------------------------------------
+TYPESCRIPT TIP
+--------------------------------------------------------------------------------
+
+type State = { count: number };
+type Action =
+  | { type: "increment" }
+  | { type: "decrement" }
+  | { type: "set"; payload: number };
+
+function reducer(state: State, action: Action): State {
+  switch (action.type) {
+    case "set":
+      return { count: action.payload };
+    default:
+      return state;
+  }
+}
+
+
+--------------------------------------------------------------------------------
+COMMON MISTAKES
+--------------------------------------------------------------------------------
+
+1. Mutating state in reducer: state.todos.push(x) — WRONG
+2. Side effects in reducer — use useEffect + dispatch
+3. Huge switch without default — silent bugs
+4. Storing derived data in state — compute in render from reducer state
+5. One giant reducer for entire app without Context split — hard to maintain
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useReducer manages state with a pure reducer and dispatch actions — like mini-Redux.
+I use it when state has multiple related fields or complex update rules. The reducer
+must be pure; side effects stay in useEffect. Compared to useState it's better for
+structured updates; compared to Redux it's local unless combined with Context."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. API — [state, dispatch] = useReducer(reducer, init, initFn?)
+2. Flow — dispatch(action) → reducer → new state → re-render
+3. Pure reducer — no side effects, immutable returns
+4. vs useState — complex/related state → reducer
+5. vs Redux — local vs global; Context+reducer for feature state
+6. Testing — export reducer, unit test (state, action) => newState
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Can reducer return same state reference?
+A: Yes — if nothing changed, return state to skip re-render optimization.
+
+Q: Multiple reducers?
+A: Multiple useReducer calls, or combine into one state object with action types.
+
+Q: Async in reducer?
+A: No — thunk pattern: useEffect fetches, then dispatch({ type: "SUCCESS", data }).
+
+Q: useReducer with useCallback?
+A: dispatch is stable; pass to memo children without useCallback on dispatch.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  UI event → dispatch({ type, payload }) → reducer(state, action) → new state → UI
+
+useReducer = "useState with a structured update machine (actions + pure reducer)"

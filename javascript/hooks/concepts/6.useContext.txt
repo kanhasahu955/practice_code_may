@@ -1,0 +1,299 @@
+useContext — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useContext lets a component read a value from a React Context without passing
+props through every intermediate component (prop drilling).
+
+Syntax:
+  const value = useContext(MyContext);
+
+
+--------------------------------------------------------------------------------
+THE THREE PIECES (MEMORIZE FOR INTERVIEW)
+--------------------------------------------------------------------------------
+
+1. createContext(defaultValue)  → creates the context object
+2. <MyContext.Provider value={...}>  → supplies value to subtree
+3. useContext(MyContext)  → consumes value in any descendant
+
+
+--------------------------------------------------------------------------------
+BASIC EXAMPLE — THEME
+--------------------------------------------------------------------------------
+
+// 1. Create context
+const ThemeContext = createContext<"light" | "dark">("light");
+
+// 2. Provider at top of tree
+function App() {
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  return (
+    <ThemeContext.Provider value={theme}>
+      <Toolbar />
+      <button onClick={() => setTheme(t => t === "light" ? "dark" : "light")}>
+        Toggle
+      </button>
+    </ThemeContext.Provider>
+  );
+}
+
+// 3. Consume deep in tree — no props passed down
+function Toolbar() {
+  return <ThemedButton />;
+}
+
+function ThemedButton() {
+  const theme = useContext(ThemeContext);
+  return <button className={theme}>Click</button>;
+}
+
+
+--------------------------------------------------------------------------------
+WHY useContext? (PROP DRILLING PROBLEM)
+--------------------------------------------------------------------------------
+
+Without context:
+
+  <App user={user}>
+    <Layout user={user}>
+      <Sidebar user={user}>
+        <Avatar user={user} />
+      </Sidebar>
+    </Layout>
+  </App>
+
+Intermediate components don't use user — they only pass it down.
+That's prop drilling: noisy, brittle, hard to refactor.
+
+With context:
+
+  <UserProvider value={user}>
+    <Layout>
+      <Sidebar>
+        <Avatar />  {/* useContext(UserContext) inside */}
+      </Sidebar>
+    </Layout>
+  </UserProvider>
+
+
+--------------------------------------------------------------------------------
+DEFAULT VALUE
+--------------------------------------------------------------------------------
+
+const ThemeContext = createContext("light");
+
+// Component OUTSIDE Provider gets default: "light"
+function Orphan() {
+  const theme = useContext(ThemeContext);  // "light"
+}
+
+Interview tip:
+  Default is fallback only. For required context, use null + throw in custom hook:
+
+  const AuthContext = createContext<Auth | null>(null);
+
+  function useAuth() {
+    const ctx = useContext(AuthContext);
+    if (!ctx) throw new Error("useAuth must be used within AuthProvider");
+    return ctx;
+  }
+
+
+--------------------------------------------------------------------------------
+CUSTOM HOOK PATTERN (BEST PRACTICE)
+--------------------------------------------------------------------------------
+
+// context.ts
+type ThemeContextValue = {
+  theme: "light" | "dark";
+  toggle: () => void;
+};
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const toggle = () => setTheme(t => t === "light" ? "dark" : "light");
+
+  const value = useMemo(
+    () => ({ theme, toggle }),
+    [theme]
+  );
+
+  return (
+    <ThemeContext.Provider value={value}>
+      {children}
+    </ThemeContext.Provider>
+  );
+}
+
+export function useTheme() {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error("useTheme must be used within ThemeProvider");
+  return ctx;
+}
+
+Benefits:
+  - Hide Context object from consumers
+  - Enforce Provider boundary
+  - Single import: useTheme()
+
+
+--------------------------------------------------------------------------------
+MULTIPLE CONTEXTS
+--------------------------------------------------------------------------------
+
+<AuthProvider>
+  <ThemeProvider>
+    <CartProvider>
+      <App />
+    </CartProvider>
+  </ThemeProvider>
+</AuthProvider>
+
+function Header() {
+  const { user } = useAuth();
+  const { theme } = useTheme();
+  const { count } = useCart();
+}
+
+Keep contexts focused — don't put everything in one "AppContext" god object.
+
+
+--------------------------------------------------------------------------------
+RE-RENDER BEHAVIOR (IMPORTANT FOR INTERVIEW)
+--------------------------------------------------------------------------------
+
+When Provider value changes, ALL components that useContext that context
+re-render — even if they only use part of the value.
+
+// BAD — new object every render → all consumers re-render always
+<ThemeContext.Provider value={{ theme, toggle }}>
+
+// BETTER — memoize value
+const value = useMemo(() => ({ theme, toggle }), [theme]);
+
+// BEST for large apps — split contexts or selectors (Zustand, Redux, etc.)
+// ThemeContext for theme only
+// AuthContext for user only
+
+
+--------------------------------------------------------------------------------
+useContext vs REDUX / ZUSTAND
+--------------------------------------------------------------------------------
+
+useContext:
+  + Built-in, no extra library
+  + Great for theme, locale, auth snapshot, feature flags
+  - All consumers re-render when value changes (unless split/memoized)
+  - No built-in middleware, devtools, time-travel
+
+Redux / Zustand:
+  + Fine-grained subscriptions, middleware, large app patterns
+  - More setup
+
+Interview line:
+  "I use Context for low-frequency global data like theme and auth.
+   For frequently changing global state with many subscribers, I consider
+   Redux or Zustand to avoid broad re-renders."
+
+
+--------------------------------------------------------------------------------
+useContext vs PROPS
+--------------------------------------------------------------------------------
+
+Use props when:
+  - Data is local to parent-child (1–2 levels)
+  - You want explicit, traceable data flow
+  - Component is reusable with different data sources
+
+Use context when:
+  - Many levels deep need same data
+  - Truly global-ish: theme, i18n, current user
+  - Avoid passing same prop through 5+ wrappers
+
+
+--------------------------------------------------------------------------------
+COMMON MISTAKES
+--------------------------------------------------------------------------------
+
+1. Putting { state, setState, everything } in one context → mass re-renders
+2. Forgetting Provider → silent default (often wrong)
+3. Using context for every piece of state (overkill)
+4. Creating Provider value inline without useMemo when object identity matters
+5. Using context to avoid composition — sometimes children as props is cleaner
+
+
+--------------------------------------------------------------------------------
+COMPOSITION ALTERNATIVE (BONUS)
+--------------------------------------------------------------------------------
+
+// Sometimes you don't need context:
+
+function Page({ user }) {
+  return (
+    <Layout
+      sidebar={<Sidebar user={user} />}
+      content={<Content user={user} />}
+    />
+  );
+}
+
+"Composition" via children/slots can avoid drilling without context.
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useContext reads a value from React Context so deep components avoid prop
+drilling. You createContext, wrap with Provider, and consume with useContext.
+I wrap providers in custom hooks like useTheme for type safety. When the
+provider value changes, all consumers re-render — so I split contexts or
+memoize values for performance."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. Problem — prop drilling through layers that don't use the data
+2. Solution — Provider at ancestor, useContext in any descendant
+3. API — createContext, Provider, useContext
+4. Pattern — custom hook + null check + useMemo on provider value
+5. Performance — value change re-renders all consumers; split contexts
+6. vs Redux — Context for simple global; libraries for complex global state
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Does useContext only work with useState?
+A: No. Provider value can be anything: object, function, primitive, from any source.
+
+Q: Can a component be Provider and consumer?
+A: Yes — nested providers shadow outer values for their subtree.
+
+Q: How many contexts?
+A: As many as needed; prefer several focused contexts over one mega-context.
+
+Q: Server Components?
+A: React 19+ has different patterns; useContext is for Client Components in App Router.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  Provider (warehouse) stores value at a tree level
+  useContext (delivery) fetches it at any depth below
+
+  No Provider above? → default from createContext()
+
+useContext = "read shared data from the nearest Provider above me"

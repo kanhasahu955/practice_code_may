@@ -1,0 +1,256 @@
+useRef — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useRef returns a mutable object { current: value } that persists for the full
+life of the component and updating .current does NOT cause a re-render.
+
+Syntax:
+  const ref = useRef(initialValue);
+  ref.current = newValue;  // no re-render
+
+
+--------------------------------------------------------------------------------
+TWO MAIN USE CASES (MEMORIZE)
+--------------------------------------------------------------------------------
+
+1. DOM reference — attach to JSX via ref={myRef}, access myRef.current
+2. Mutable instance variable — store timers, previous values, flags without
+   triggering extra renders
+
+
+--------------------------------------------------------------------------------
+USE CASE 1 — DOM ACCESS
+--------------------------------------------------------------------------------
+
+function FocusInput() {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const focus = () => inputRef.current?.focus();
+
+  return (
+    <>
+      <input ref={inputRef} type="text" />
+      <button onClick={focus}>Focus input</button>
+    </>
+  );
+}
+
+Common DOM uses:
+  - focus(), blur(), select()
+  - scrollTop / scrollIntoView()
+  - measure offsetWidth, getBoundingClientRect()
+  - integrate non-React libs (video.play(), canvas, charts)
+
+
+--------------------------------------------------------------------------------
+USE CASE 2 — MUTABLE VALUE (NO RE-RENDER)
+--------------------------------------------------------------------------------
+
+function Timer() {
+  const intervalRef = useRef<number | null>(null);
+
+  const start = () => {
+    intervalRef.current = window.setInterval(() => {
+      console.log("tick");
+    }, 1000);
+  };
+
+  const stop = () => {
+    if (intervalRef.current) clearInterval(intervalRef.current);
+  };
+
+  return (
+    <>
+      <button onClick={start}>Start</button>
+      <button onClick={stop}>Stop</button>
+    </>
+  );
+}
+
+Why not useState for interval id?
+  - Storing id in state would re-render on every assignment (unnecessary)
+  - ref.current update is silent
+
+
+--------------------------------------------------------------------------------
+useRef vs useState (INTERVIEW FAVORITE)
+--------------------------------------------------------------------------------
+
+                    useRef                    useState
+--------------------------------------------------------------------------------
+Update .current     No re-render              setState → re-render
+Purpose             DOM + instance values     UI-visible data
+Read in render      ref.current for DOM ok    state drives UI
+Persistence         Same object whole life    New state each update
+
+Interview line:
+  "If the UI shouldn't update when the value changes, use ref. If it should,
+   use state."
+
+
+--------------------------------------------------------------------------------
+STORE PREVIOUS VALUE PATTERN
+--------------------------------------------------------------------------------
+
+function usePrevious<T>(value: T) {
+  const ref = useRef<T | undefined>(undefined);
+
+  useEffect(() => {
+    ref.current = value;
+  }, [value]);
+
+  return ref.current;
+}
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  const prev = usePrevious(count);
+
+  return (
+    <p>Now: {count}, before: {prev}</p>
+  );
+}
+
+
+--------------------------------------------------------------------------------
+AVOID STALE CLOSURE WITH ref
+--------------------------------------------------------------------------------
+
+function Chat() {
+  const [msg, setMsg] = useState("");
+  const msgRef = useRef(msg);
+  msgRef.current = msg;  // always latest in callbacks
+
+  useEffect(() => {
+    const socket = connect();
+    socket.on("ping", () => {
+      console.log(msgRef.current);  // latest, not stale
+    });
+    return () => socket.disconnect();
+  }, []);
+}
+
+
+--------------------------------------------------------------------------------
+ref CALLBACK (LESS COMMON)
+--------------------------------------------------------------------------------
+
+<input
+  ref={(node) => {
+    // called when node mounts/unmounts
+    if (node) node.focus();
+  }}
+/>
+
+Use when you need setup/teardown per element without useEffect.
+
+
+--------------------------------------------------------------------------------
+forwardRef + useImperativeHandle (BONUS)
+--------------------------------------------------------------------------------
+
+Parent needs to call child DOM method:
+
+const Child = forwardRef(function Child(props, ref) {
+  const inputRef = useRef(null);
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+  }));
+  return <input ref={inputRef} />;
+});
+
+Parent: childRef.current.focus()
+
+
+--------------------------------------------------------------------------------
+RULES & GOTCHAS
+--------------------------------------------------------------------------------
+
+1. Do not read/write ref.current during render for logic that affects JSX
+   (except lazy init patterns) — can cause inconsistent UI in Concurrent React
+
+2. ref.current starts as initialValue; for DOM refs React sets it after mount
+
+3. Changing ref does not run useEffect — use state if effect should react
+
+4. Don't use ref instead of state for anything displayed in UI
+
+5. Strict Mode remounts — cleanup refs in useEffect return if needed
+
+
+--------------------------------------------------------------------------------
+useRef vs document.getElementById
+--------------------------------------------------------------------------------
+
+useRef:
+  - Scoped to component instance
+  - Works with React lifecycle / conditional render
+  - Type-safe with TypeScript generics
+
+getElementById:
+  - Global, breaks with multiple instances
+  - Fights React's declarative model
+
+
+--------------------------------------------------------------------------------
+UNCONTROLLED INPUTS
+--------------------------------------------------------------------------------
+
+const inputRef = useRef(null);
+<input ref={inputRef} defaultValue="hello" />
+// read on submit: inputRef.current.value
+
+Pairs with controlled/uncontrolled pattern from forms interview.
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useRef gives a persistent { current } box for the component's lifetime.
+Updating current doesn't re-render. I use it for DOM access — focus, scroll,
+measure — and for mutable values like timer IDs or latest value in callbacks
+to avoid stale closures. For anything that should update the UI, I use state."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. API — useRef(init) → { current: init }
+2. DOM — ref={inputRef} on JSX elements
+3. No re-render on .current change — vs useState
+4. Patterns — previous value, interval id, latest value in effects
+5. Don't drive render from ref during render
+6. forwardRef when parent needs child's DOM
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Can useRef hold any type?
+A: Yes — DOM element, number, object, function.
+
+Q: Does ref persist across re-renders?
+A: Yes — same ref object; only .current changes.
+
+Q: Initial render ref.current for DOM?
+A: null until element mounts.
+
+Q: useRef vs useMemo?
+A: useMemo caches computed value for render; useRef stores mutable box across renders.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  useState  → "when this changes, redraw the UI"
+  useRef    → "remember this box; UI doesn't care when it changes"
+
+useRef = "a instance variable that survives re-renders without causing them"

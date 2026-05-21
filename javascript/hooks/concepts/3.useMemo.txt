@@ -1,0 +1,346 @@
+useMemo — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION (SAY THIS FIRST IN INTERVIEW)
+--------------------------------------------------------------------------------
+
+useMemo caches the RESULT of an expensive computation between re-renders.
+It re-runs the function only when dependencies change.
+
+Syntax:
+  const memoizedValue = useMemo(() => computeSomething(a, b), [a, b]);
+
+
+--------------------------------------------------------------------------------
+WHAT PROBLEM DOES IT SOLVE?
+--------------------------------------------------------------------------------
+
+On every re-render, React re-runs your component function from top to bottom.
+That means:
+
+  1. Expensive calculations run again even if inputs did not change.
+  2. New object/array references are created even if data is logically the same.
+
+useMemo fixes:
+  (1) by skipping recomputation when deps are unchanged
+  (2) by returning the SAME reference when deps are unchanged
+
+
+--------------------------------------------------------------------------------
+HOW IT WORKS INTERNALLY (HIGH LEVEL)
+--------------------------------------------------------------------------------
+
+1. First render: React runs your factory function, stores result + deps.
+2. Next render: React compares new deps with stored deps (Object.is).
+3. If deps equal → return cached value (factory NOT called).
+4. If deps changed → run factory again, cache new result.
+
+Important: useMemo is a performance optimization, not a correctness guarantee.
+React may discard the cache in the future (e.g. Strict Mode, memory pressure).
+
+
+--------------------------------------------------------------------------------
+useMemo vs useCallback vs React.memo (INTERVIEW FAVORITE)
+--------------------------------------------------------------------------------
+
+useMemo     → memoizes a VALUE   (number, object, array, filtered list)
+useCallback → memoizes a FUNCTION (stable function reference)
+React.memo  → memoizes a COMPONENT (skip re-render if props unchanged)
+
+Often used together:
+
+  const filtered = useMemo(() => items.filter(...), [items, query]);
+  const onSelect = useCallback((id) => {...}, [deps]);
+  return <List data={filtered} onSelect={onSelect} />;
+
+  const List = React.memo(function List({ data, onSelect }) { ... });
+
+
+--------------------------------------------------------------------------------
+USE CASE 1 — EXPENSIVE COMPUTATION
+--------------------------------------------------------------------------------
+
+function ProductList({ products, search }) {
+  const [theme, setTheme] = useState("light");
+
+  // BAD: runs on EVERY render, even when only theme changes
+  const filtered = products.filter((p) =>
+    p.name.toLowerCase().includes(search.toLowerCase())
+  );
+
+  // GOOD: recompute only when products or search change
+  const filtered = useMemo(
+    () =>
+      products.filter((p) =>
+        p.name.toLowerCase().includes(search.toLowerCase())
+      ),
+    [products, search]
+  );
+
+  return (
+    <>
+      <button onClick={() => setTheme(t => t === "light" ? "dark" : "light")}>
+        Toggle theme
+      </button>
+      <ul>{filtered.map(p => <li key={p.id}>{p.name}</li>)}</ul>
+    </>
+  );
+}
+
+Interview line:
+  "Theme toggle re-renders the component, but useMemo avoids re-filtering
+   thousands of products because products and search did not change."
+
+
+--------------------------------------------------------------------------------
+USE CASE 2 — REFERENTIAL EQUALITY (PASSING TO memo CHILD)
+--------------------------------------------------------------------------------
+
+function Parent() {
+  const [count, setCount] = useState(0);
+  const [name, setName] = useState("");
+
+  // BAD: new object every render → Child always re-renders
+  const config = { sort: "asc", page: 1 };
+
+  // GOOD: same reference until sort/page change
+  const config = useMemo(() => ({ sort: "asc", page: 1 }), []);
+
+  return (
+    <>
+      <button onClick={() => setCount(c => c + 1)}>{count}</button>
+      <input value={name} onChange={e => setName(e.target.value)} />
+      <ExpensiveChild config={config} />
+    </>
+  );
+}
+
+const ExpensiveChild = React.memo(({ config }) => {
+  console.log("ExpensiveChild render");
+  return <div>{config.sort}</div>;
+});
+
+Interview line:
+  "React.memo does shallow compare on props. Without useMemo, config is a
+   new object reference every time, so memo is useless."
+
+
+--------------------------------------------------------------------------------
+USE CASE 3 — DERIVED STATE FROM PROPS
+--------------------------------------------------------------------------------
+
+function Dashboard({ rawData }) {
+  const chartData = useMemo(
+    () => ({
+      labels: rawData.map(d => d.date),
+      values: rawData.map(d => d.revenue),
+      total: rawData.reduce((sum, d) => sum + d.revenue, 0),
+    }),
+    [rawData]
+  );
+
+  return <Chart data={chartData} />;
+}
+
+Interview line:
+  "Transforming props into a shape the chart library needs is derived data.
+   useMemo avoids rebuilding that structure on unrelated parent updates."
+
+
+--------------------------------------------------------------------------------
+USE CASE 4 — STABLE DEPENDENCY FOR OTHER HOOKS
+--------------------------------------------------------------------------------
+
+function SearchResults({ items, query }) {
+  const debouncedQuery = useDebounce(query, 300);
+
+  const filteredIds = useMemo(
+    () => items.filter(i => i.title.includes(debouncedQuery)).map(i => i.id),
+    [items, debouncedQuery]
+  );
+
+  useEffect(() => {
+    analytics.track("search", { ids: filteredIds });
+  }, [filteredIds]);  // effect won't fire if filteredIds reference is stable
+
+  return <List ids={filteredIds} />;
+}
+
+Interview line:
+  "useMemo keeps filteredIds referentially stable so useEffect and memo
+   children do not fire unnecessarily."
+
+
+--------------------------------------------------------------------------------
+USE CASE 5 — CONTEXT VALUE (AVOID MASS RE-RENDERS)
+--------------------------------------------------------------------------------
+
+function AppProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [theme, setTheme] = useState("light");
+
+  // BAD: new object every render → all consumers re-render
+  const value = { user, setUser, theme, setTheme };
+
+  // GOOD: consumers re-render only when user or theme changes
+  const value = useMemo(
+    () => ({ user, setUser, theme, setTheme }),
+    [user, theme]
+  );
+
+  return (
+    <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  );
+}
+
+Note: setUser/setTheme from useState are already stable; deps are [user, theme].
+
+
+--------------------------------------------------------------------------------
+WHEN NOT TO USE useMemo (INTERVIEW GOLD)
+--------------------------------------------------------------------------------
+
+1. Cheap operations (adding numbers, simple .map on 10 items)
+   → useMemo cost (compare deps + store cache) can exceed the savings
+
+2. Values that change every render anyway
+   → useMemo(() => Date.now(), []) is wrong; with [x] that changes always, useless
+
+3. As a substitute for correct state design
+   → if you need latest value in a callback, use functional setState or refs
+
+4. Premature optimization
+   → measure first (React DevTools Profiler), then memoize hot paths
+
+5. Mutating the memoized value
+   → memoized objects are still mutable; mutating breaks predictability
+
+Interview line:
+  "I use useMemo when profiling shows a real bottleneck or when I need
+   referential stability for React.memo / useEffect deps — not by default."
+
+
+--------------------------------------------------------------------------------
+COMMON MISTAKES
+--------------------------------------------------------------------------------
+
+MISTAKE 1 — Missing or wrong dependency array
+
+  const doubled = useMemo(() => count * 2, []);  // BUG if count changes
+
+  Fix: [count]
+
+
+MISTAKE 2 — Inline objects in dependency array
+
+  useMemo(() => fn(obj), [obj]);  // new obj reference each render → always recomputes
+
+  Fix: depend on primitive fields [obj.id, obj.version] or stabilize obj upstream
+
+
+MISTAKE 3 — useMemo for side effects
+
+  useMemo(() => {
+    fetchData();  // WRONG — use useEffect for side effects
+    return data;
+  }, []);
+
+  useMemo must be pure: no API calls, no setState, no DOM writes.
+
+
+MISTAKE 4 — Expecting useMemo to prevent re-renders
+
+  useMemo does NOT stop the component from re-rendering.
+  It only caches a value inside that render cycle's component instance.
+
+  To skip child re-renders → React.memo + stable props (useMemo / useCallback).
+
+
+--------------------------------------------------------------------------------
+useMemo vs useEffect (INTERVIEW TRAP)
+--------------------------------------------------------------------------------
+
+useMemo   → synchronous, during render, returns a value, must be pure
+useEffect → after paint, for side effects (fetch, subscribe, DOM)
+
+  // compute derived data
+  const sorted = useMemo(() => [...items].sort(), [items]);
+
+  // sync with external system
+  useEffect(() => {
+    document.title = `Items: ${items.length}`;
+  }, [items]);
+
+
+--------------------------------------------------------------------------------
+REACT 19 / COMPILER NOTE (BONUS POINT)
+--------------------------------------------------------------------------------
+
+React Compiler (React 19+) can auto-memoize in some codebases.
+Manual useMemo may become less necessary, but interviews still expect you to:
+
+  - Explain when and why it helps
+  - Know useCallback + React.memo pattern
+  - Know rules of hooks and dependency arrays
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useMemo caches a computed value between re-renders. React recomputes it
+only when dependencies change. I use it for expensive calculations and when
+I need a stable object or array reference for React.memo children, context
+providers, or useEffect dependencies. I avoid it for cheap work because
+memoization has its own cost. It's an optimization tool — I profile first."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER (STRUCTURE)
+--------------------------------------------------------------------------------
+
+1. Definition — caches computed value, deps control invalidation
+2. Why — re-renders re-run function body; new references break memo
+3. Two main wins — CPU (heavy compute) + referential equality (child/context)
+4. Pair with useCallback + React.memo for render optimization
+5. Pitfalls — wrong deps, side effects inside, overuse
+6. Not the same as — preventing parent re-render (that's state lifting / memo on child)
+
+
+--------------------------------------------------------------------------------
+SAMPLE FOLLOW-UP QUESTIONS & ANSWERS
+--------------------------------------------------------------------------------
+
+Q: Does useMemo guarantee the value never recalculates?
+A: No. React may clear caches. Treat it as perf hint, not logic guarantee.
+
+Q: Empty deps []?
+A: Compute once per mount (until unmount). Like "run once per component life"
+   for that value — but still re-created if component unmounts/remounts.
+
+Q: Can I use useMemo without dependency array?
+A: Invalid — ESLint exhaustive-deps will warn; always pass deps array.
+
+Q: useMemo vs storing in useState?
+A: useState for user-driven or persisted data; useMemo for derived data from
+   props/state that you don't want to recompute every render.
+
+Q: Strict Mode double render?
+A: In dev, React may invoke render twice to find bugs; useMemo still valid,
+   factory should stay pure.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  render() starts
+       ↓
+  useMemo: deps changed? → run factory : return cache
+       ↓
+  use returned value in JSX / pass to children
+       ↓
+  commit to DOM
+
+useMemo = "remember this VALUE until inputs change"

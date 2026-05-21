@@ -1,0 +1,303 @@
+Difference between controlled and uncontrolled components
+
+
+--------------------------------------------------------------------------------
+QUICK COMPARISON
+--------------------------------------------------------------------------------
+
+                        CONTROLLED              UNCONTROLLED
+--------------------------------------------------------------------------------
+Who owns the value?     React (state)           DOM (the input itself)
+Value source            value={state}           defaultValue / no value prop
+Updates via             setState + onChange     ref.current.value
+Single source of truth  Yes (React state)       No (DOM is source)
+Validation on change    Easy                    Harder (read on submit)
+Typical use             Forms, live validation  Simple forms, file inputs
+
+
+--------------------------------------------------------------------------------
+CONTROLLED COMPONENT
+--------------------------------------------------------------------------------
+
+React controls the input value. The input displays whatever is in state,
+and every keystroke updates state, which re-renders the input.
+
+Pattern:
+  - value (or checked) comes from state
+  - onChange updates state
+  - React is the single source of truth
+
+
+EXAMPLE 1 — CONTROLLED TEXT INPUT
+--------------------------------------------------------------------------------
+
+function ControlledInput() {
+  const [name, setName] = useState("");
+
+  return (
+    <input
+      type="text"
+      value={name}
+      onChange={(e) => setName(e.target.value)}
+    />
+  );
+}
+
+// Flow:
+//   User types "A" → onChange → setName("A") → re-render → value="A"
+//   User types "B" → onChange → setName("AB") → re-render → value="AB"
+
+// You can also programmatically change the input:
+
+  setName("Hello");  // input immediately shows "Hello"
+
+
+EXAMPLE 2 — CONTROLLED CHECKBOX
+--------------------------------------------------------------------------------
+
+function ControlledCheckbox() {
+  const [accepted, setAccepted] = useState(false);
+
+  return (
+    <input
+      type="checkbox"
+      checked={accepted}
+      onChange={(e) => setAccepted(e.target.checked)}
+    />
+  );
+}
+
+// Use checked (not value) for checkboxes and radios.
+
+
+EXAMPLE 3 — CONTROLLED SELECT
+--------------------------------------------------------------------------------
+
+function ControlledSelect() {
+  const [fruit, setFruit] = useState("apple");
+
+  return (
+    <select value={fruit} onChange={(e) => setFruit(e.target.value)}>
+      <option value="apple">Apple</option>
+      <option value="banana">Banana</option>
+    </select>
+  );
+}
+
+
+EXAMPLE 4 — WHY CONTROLLED IS USEFUL (VALIDATION)
+--------------------------------------------------------------------------------
+
+function EmailInput() {
+  const [email, setEmail] = useState("");
+  const isValid = email.includes("@");
+
+  return (
+    <>
+      <input
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+      />
+      {!isValid && email.length > 0 && <p>Invalid email</p>}
+    </>
+  );
+}
+
+// State drives both the input AND the error message in the same render.
+
+
+--------------------------------------------------------------------------------
+UNCONTROLLED COMPONENT
+--------------------------------------------------------------------------------
+
+The DOM owns the input value. React does not store it in state on every
+keystroke. You read the value when you need it (usually on submit) via a ref
+or FormData.
+
+Pattern:
+  - defaultValue (or defaultChecked) for initial value only
+  - ref to read .value / .checked when needed
+  - No value={state} tied to onChange on every keypress
+
+
+EXAMPLE 5 — UNCONTROLLED TEXT INPUT
+--------------------------------------------------------------------------------
+
+function UncontrolledInput() {
+  const inputRef = useRef(null);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    console.log(inputRef.current.value);  // read once from DOM
+  };
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <input type="text" ref={inputRef} defaultValue="" />
+      <button type="submit">Submit</button>
+    </form>
+  );
+}
+
+// Flow:
+//   User types → DOM updates internally (no React state per keystroke)
+//   Submit → read ref.current.value
+
+
+EXAMPLE 6 — UNCONTROLLED FILE INPUT
+--------------------------------------------------------------------------------
+
+function FileUpload() {
+  const fileRef = useRef(null);
+
+  const handleUpload = () => {
+    const file = fileRef.current?.files?.[0];
+    if (file) console.log(file.name);
+  };
+
+  return (
+    <>
+      <input type="file" ref={fileRef} />
+      <button onClick={handleUpload}>Upload</button>
+    </>
+  );
+}
+
+// File inputs are almost always uncontrolled — you cannot set
+// input.value = "some/path" for security reasons.
+
+
+EXAMPLE 7 — UNCONTROLLED WITH defaultValue
+--------------------------------------------------------------------------------
+
+function UncontrolledWithDefault() {
+  const ref = useRef(null);
+
+  return (
+    <input
+      ref={ref}
+      defaultValue="Initial text"
+    />
+  );
+}
+
+// defaultValue sets the DOM only on first mount.
+// Later changes to a "default" prop do NOT update the input
+// (unlike controlled value={state} which always syncs).
+
+
+--------------------------------------------------------------------------------
+MIXING CONTROLLED AND UNCONTROLLED (AVOID)
+--------------------------------------------------------------------------------
+
+// BAD — switches between controlled and uncontrolled
+
+function BadInput() {
+  const [value, setValue] = useState(undefined);
+
+  return (
+    <input
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+    />
+  );
+}
+
+// First render: value={undefined} → React treats as uncontrolled
+// After type: value="a" → becomes controlled
+// Console warning: "A component is changing an uncontrolled input to be controlled"
+
+// FIX — always start with a string:
+
+  const [value, setValue] = useState("");  // not undefined
+
+
+--------------------------------------------------------------------------------
+CONTROLLED VS UNCONTROLLED — SAME FORM
+--------------------------------------------------------------------------------
+
+// CONTROLLED — full form state in React
+
+function ControlledForm() {
+  const [form, setForm] = useState({ name: "", email: "" });
+
+  const handleChange = (e) => {
+    setForm({ ...form, [e.target.name]: e.target.value });
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    console.log(form);
+  };
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <input name="name" value={form.name} onChange={handleChange} />
+      <input name="email" value={form.email} onChange={handleChange} />
+      <button type="submit">Save</button>
+    </form>
+  );
+}
+
+
+// UNCONTROLLED — read on submit
+
+function UncontrolledForm() {
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const data = new FormData(e.target);
+    console.log(Object.fromEntries(data));
+  };
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <input name="name" defaultValue="" />
+      <input name="email" defaultValue="" />
+      <button type="submit">Save</button>
+    </form>
+  );
+}
+
+
+--------------------------------------------------------------------------------
+WHEN TO USE WHICH
+--------------------------------------------------------------------------------
+
+Use CONTROLLED when:
+  - You need instant validation or formatting (phone mask, uppercase)
+  - Value must stay in sync with other UI (counter, preview, disable button)
+  - You reset or set the field from code (reset form, autofill from API)
+  - Building reusable form libraries (React Hook Form can wrap either)
+
+Use UNCONTROLLED when:
+  - Simple form, value only needed on submit
+  - File inputs
+  - Integrating with non-React code that touches the DOM
+  - Very large forms where per-keystroke re-renders hurt performance
+    (often better: controlled + debounce, or libraries like RHF)
+
+
+--------------------------------------------------------------------------------
+RULES OF THUMB
+--------------------------------------------------------------------------------
+
+1. Controlled = value + onChange (or checked + onChange).
+2. Uncontrolled = ref + defaultValue (or defaultChecked), read on demand.
+3. Never pass value={undefined} — use "" or null with care (prefer "").
+4. You cannot fully control <input type="file" /> with value= — use uncontrolled.
+5. defaultValue is write-once; value is synced every render.
+6. In React 19+, form actions can reduce boilerplate, but the idea is the same:
+   either React state drives the input, or the DOM does until you read it.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+CONTROLLED:
+  User → onChange → state → render → value on input
+  "React state is the truth; the input is a view of that truth."
+
+UNCONTROLLED:
+  User → DOM updates → (later) ref / FormData → your logic
+  "The DOM is the truth until you read it."

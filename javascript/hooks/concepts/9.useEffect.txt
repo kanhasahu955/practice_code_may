@@ -1,0 +1,297 @@
+useEffect — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useEffect runs side effects AFTER React paints the screen.
+Side effects = work outside render: fetch, subscriptions, timers, DOM, logging.
+
+Syntax:
+  useEffect(() => {
+    // effect
+    return () => { /* cleanup */ };
+  }, [dependencies]);
+
+
+--------------------------------------------------------------------------------
+RENDER vs EFFECT (CRITICAL)
+--------------------------------------------------------------------------------
+
+RENDER (component function body):
+  - Must be pure — no fetch, no setInterval, no direct DOM writes
+  - Computes JSX from props/state
+
+EFFECT (useEffect):
+  - Runs AFTER commit (browser updated)
+  - For syncing with external systems: API, WebSocket, document, localStorage
+
+Interview line:
+  "Render describes UI; useEffect synchronizes component with the outside world."
+
+
+--------------------------------------------------------------------------------
+TIMING — WHEN IT RUNS
+--------------------------------------------------------------------------------
+
+1. Mount   → effect runs after first paint
+2. Update  → effect runs after re-render IF deps changed
+3. Unmount → cleanup runs (if returned from effect)
+
+Order on update with changed deps:
+  cleanup (previous effect) → paint → new effect
+
+
+--------------------------------------------------------------------------------
+DEPENDENCY ARRAY CHEAT SHEET (MOST ASKED)
+--------------------------------------------------------------------------------
+
+useEffect(() => { ... });           // EVERY render (avoid in practice)
+useEffect(() => { ... }, []);        // Once on mount (+ cleanup on unmount)
+useEffect(() => { ... }, [a, b]);    // When a or b change (Object.is)
+
+Missing dep → stale closure bug (effect sees old values).
+Extra dep   → effect runs too often.
+Wrong dep   → infinite loop if effect sets state that triggers same dep.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 1 — RUN ONCE (MOUNT)
+--------------------------------------------------------------------------------
+
+useEffect(() => {
+  document.title = "My App";
+}, []);
+
+Interview: empty array [] = "no dep changes" = run once after mount.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 2 — RUN WHEN DEP CHANGES
+--------------------------------------------------------------------------------
+
+function UserProfile({ userId }: { userId: string }) {
+  const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    fetch(`/api/users/${userId}`)
+      .then(r => r.json())
+      .then(setUser);
+  }, [userId]);
+
+  return <div>{user?.name}</div>;
+}
+
+userId changes → cleanup (if any) → fetch new user.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 3 — CLEANUP (SUBSCRIPTION / TIMER)
+--------------------------------------------------------------------------------
+
+useEffect(() => {
+  const id = setInterval(() => {
+    console.log("tick");
+  }, 1000);
+
+  return () => clearInterval(id);  // cleanup on unmount or before re-run
+}, []);
+
+Without cleanup → memory leak, duplicate intervals on re-mount (Strict Mode).
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 4 — FETCH WITH ABORT (MODERN PATTERN)
+--------------------------------------------------------------------------------
+
+useEffect(() => {
+  const controller = new AbortController();
+
+  fetch(url, { signal: controller.signal })
+    .then(r => r.json())
+    .then(setData)
+    .catch(err => {
+      if (err.name !== "AbortError") setError(err);
+    });
+
+  return () => controller.abort();
+}, [url]);
+
+Prevents setState on unmounted component when user navigates away fast.
+
+
+--------------------------------------------------------------------------------
+EXAMPLE 5 — EVENT LISTENER
+--------------------------------------------------------------------------------
+
+useEffect(() => {
+  const onResize = () => setWidth(window.innerWidth);
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}, []);
+
+
+--------------------------------------------------------------------------------
+STALE CLOSURE (CLASSIC INTERVIEW TRAP)
+--------------------------------------------------------------------------------
+
+function Counter() {
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      console.log(count);  // always logs 0 if [] deps
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);  // missing count
+
+}
+
+Fixes:
+  1. Add [count] to deps (interval recreated each count — may not want)
+  2. useRef for latest count: countRef.current = count
+  3. Functional setState inside interval: setCount(c => c + 1) if updating state
+
+
+--------------------------------------------------------------------------------
+INFINITE LOOP TRAP
+--------------------------------------------------------------------------------
+
+useEffect(() => {
+  setCount(count + 1);
+}, [count]);  // count changes → effect → setCount → loop
+
+Fix: only set when needed, or different dep, or no state in effect deps cycle.
+
+
+--------------------------------------------------------------------------------
+useEffect vs useLayoutEffect (INTERVIEW)
+--------------------------------------------------------------------------------
+
+useEffect:
+  - After paint (async from user view)
+  - Non-blocking — good for fetch, analytics, subscriptions
+  - User may see flash before effect runs
+
+useLayoutEffect:
+  - After DOM update, BEFORE browser paint
+  - Blocking paint — measure DOM, sync scroll, focus input
+  - Use sparingly; prefer useEffect unless you need pre-paint DOM
+
+Rule: default useEffect; useLayoutEffect only when paint flicker is unacceptable.
+
+
+--------------------------------------------------------------------------------
+useEffect vs useMemo / useCallback
+--------------------------------------------------------------------------------
+
+useMemo/useCallback → during render, pure, return value/function
+useEffect           → after render, side effects, no return value (except cleanup)
+
+
+--------------------------------------------------------------------------------
+REACT STRICT MODE (DEV)
+--------------------------------------------------------------------------------
+
+React 18 Strict Mode mounts → unmount → remount in dev to expose missing cleanups.
+Effects run twice in dev — cleanup must handle it.
+Production: mount once (normal).
+
+
+--------------------------------------------------------------------------------
+COMMON USE CASES
+--------------------------------------------------------------------------------
+
+- Fetch data when id/query changes
+- Subscribe to WebSocket / Firebase / store
+- Sync to document.title, meta tags
+- Analytics page view on route change
+- Integrate non-React libraries (charts, maps)
+- Timer / polling with cleanup
+
+
+--------------------------------------------------------------------------------
+WHEN NOT TO USE / ALTERNATIVES
+--------------------------------------------------------------------------------
+
+1. Deriving state from props → compute during render or useMemo, not useEffect
+   BAD: useEffect(() => setFullName(first + last), [first, last])
+   GOOD: const fullName = first + last
+
+2. User events → handle in onClick/onSubmit, not useEffect
+   BAD: useEffect on button click logic
+   GOOD: onClick handler
+
+3. Server data in React 19 → consider use() + Suspense / RSC patterns
+4. Global fetch/cache → React Query, SWR (still use effects inside library)
+
+
+--------------------------------------------------------------------------------
+DATA FETCHING ANTI-PATTERN
+--------------------------------------------------------------------------------
+
+// Race: slow request for id=1 finishes after fast id=2
+useEffect(() => {
+  fetch(`/api/${id}`).then(setData);
+}, [id]);
+
+// FIX: abort or ignore stale
+useEffect(() => {
+  let cancelled = false;
+  fetch(`/api/${id}`).then(d => { if (!cancelled) setData(d); });
+  return () => { cancelled = true; };
+}, [id]);
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useEffect runs side effects after paint — fetching data, subscriptions, timers,
+syncing document title. The dependency array controls when it re-runs; cleanup
+prevents leaks. I keep render pure and put external sync in effects. I watch
+stale closures and race conditions on fetch, and use abort or ignore flags.
+Default is useEffect; useLayoutEffect only when I need DOM before paint."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. Purpose — sync React with external world after render
+2. Timing — after paint; cleanup before next effect or unmount
+3. Deps — [], [a,b], or missing (every render); stale closure risks
+4. Cleanup — subscriptions, timers, abort fetch
+5. vs useLayoutEffect — after vs before paint
+6. Pitfalls — infinite loops, missing deps, deriving state in effect
+7. Strict Mode — double invoke in dev tests cleanup
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Can useEffect run before first paint?
+A: useLayoutEffect runs before paint; useEffect runs after.
+
+Q: async useEffect?
+A: Don't make callback async — use async function inside:
+   useEffect(() => { async function load() { ... } load(); }, []);
+
+Q: Does cleanup run on mount?
+A: No. Cleanup runs before next effect re-run and on unmount.
+
+Q: [] vs no array?
+A: [] once on mount; no array every render (rarely intended).
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  Render  →  commit to DOM  →  useEffect runs  →  user sees UI + side effect
+
+  External system ←── useEffect ──→ React state (optional setState)
+
+useEffect = "after showing UI, do the outside-world work (and clean up)"

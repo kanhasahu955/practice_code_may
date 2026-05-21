@@ -1,0 +1,240 @@
+useTransition — Deep dive (interview-ready)
+
+
+--------------------------------------------------------------------------------
+ONE-LINE DEFINITION
+--------------------------------------------------------------------------------
+
+useTransition lets you mark state updates as non-urgent transitions so React
+keeps the UI responsive (e.g. typing, tab clicks) while heavy updates run.
+
+Syntax:
+  const [isPending, startTransition] = useTransition();
+
+  startTransition(() => {
+    setSlowState(newValue);
+  });
+
+
+--------------------------------------------------------------------------------
+WHAT PROBLEM DOES IT SOLVE?
+--------------------------------------------------------------------------------
+
+User action triggers expensive re-render (big list, chart, route).
+Without transition: UI freezes, input feels laggy.
+
+With startTransition:
+  - Urgent updates (keystroke, hover) finish first
+  - Heavy setState inside transition runs at lower priority
+  - isPending true while transition in progress → show spinner
+
+
+--------------------------------------------------------------------------------
+BASIC EXAMPLE — TAB SWITCH
+--------------------------------------------------------------------------------
+
+function TabPanel() {
+  const [tab, setTab] = useState("home");
+  const [isPending, startTransition] = useTransition();
+
+  const selectTab = (next: string) => {
+    startTransition(() => {
+      setTab(next);
+    });
+  };
+
+  return (
+    <>
+      {isPending && <span>Loading tab…</span>}
+      <button onClick={() => selectTab("home")}>Home</button>
+      <button onClick={() => selectTab("posts")}>Posts</button>
+      <SlowContent tab={tab} />
+    </>
+  );
+}
+
+
+--------------------------------------------------------------------------------
+SEARCH WITH startTransition
+--------------------------------------------------------------------------------
+
+function Search() {
+  const [query, setQuery] = useState("");
+  const [isPending, startTransition] = useTransition();
+
+  const onChange = (e) => {
+    const value = e.target.value;
+    startTransition(() => {
+      setQuery(value);
+    });
+  };
+
+  return (
+    <>
+      <input value={query} onChange={onChange} />
+      {isPending && <p>Updating results…</p>}
+      <SlowList query={query} />
+    </>
+  );
+}
+
+Note: For controlled input, often keep a separate fast state for the input
+and transition only the filter state — otherwise input can feel delayed.
+Pattern:
+
+  const [input, setInput] = useState("");
+  const [query, setQuery] = useState("");
+  const [isPending, startTransition] = useTransition();
+
+  const onChange = (e) => {
+    setInput(e.target.value);           // urgent
+    startTransition(() => {
+      setQuery(e.target.value);         // non-urgent filter
+    });
+  };
+
+
+--------------------------------------------------------------------------------
+isPending (LOADING UI)
+--------------------------------------------------------------------------------
+
+isPending is true from when startTransition is called until the transition
+render completes.
+
+Use for:
+  - Spinners on list area (not blocking input)
+  - Faded opacity on stale results
+  - Disabled secondary buttons during transition
+
+Don't block the urgent interaction itself.
+
+
+--------------------------------------------------------------------------------
+useTransition vs useDeferredValue (INTERVIEW FAVORITE)
+--------------------------------------------------------------------------------
+
+useTransition:
+  - You CONTROL the setState (wrap update in startTransition)
+  - Get isPending flag
+  - "This update is low priority"
+
+useDeferredValue:
+  - You have a VALUE (often from props/state already)
+  - Defer how fast that value propagates to slow children
+  - isStale = value !== deferredValue
+  - Good when you don't own the setter
+
+Same goal: keep UI snappy under expensive renders.
+Different API shape.
+
+Example mapping:
+  startTransition(() => setQuery(q))  ≈  useDeferredValue(query) for downstream
+
+
+--------------------------------------------------------------------------------
+useTransition vs debounce
+--------------------------------------------------------------------------------
+
+Debounce: wait 300ms then update (fixed delay)
+useTransition: React schedules by priority (adaptive, no fixed ms)
+
+
+--------------------------------------------------------------------------------
+WHAT CAN GO INSIDE startTransition?
+--------------------------------------------------------------------------------
+
+- setState calls
+- State updates that trigger heavy child renders
+
+Cannot make async by itself:
+  startTransition(async () => { await fetch(); setData(); });
+  // only first part runs in transition; await breaks pattern
+
+Correct async:
+  startTransition(() => setData(loadedData));  // after fetch in useEffect
+
+
+--------------------------------------------------------------------------------
+WITH Suspense
+--------------------------------------------------------------------------------
+
+Transitions work with Suspense boundaries — isPending can show fallback
+while suspended tree resolves.
+
+
+--------------------------------------------------------------------------------
+REQUIREMENTS
+--------------------------------------------------------------------------------
+
+- React 18+ with createRoot (concurrent features)
+- Meaningful only with expensive renders downstream
+- Pair with useMemo / React.memo on slow lists
+
+
+--------------------------------------------------------------------------------
+COMMON MISTAKES
+--------------------------------------------------------------------------------
+
+1. Putting only setState in transition but input also tied to same state → laggy typing
+   Fix: split input state (urgent) vs filter state (transition)
+
+2. Expecting startTransition to make fetch faster — it only deprioritizes renders
+
+3. Using for cheap components — no benefit
+
+4. Forgetting isPending UX — user doesn't know app is working
+
+5. Everything in startTransition — urgent updates should stay outside
+
+
+--------------------------------------------------------------------------------
+30-SECOND INTERVIEW ANSWER
+--------------------------------------------------------------------------------
+
+"useTransition returns isPending and startTransition. I wrap non-urgent setState
+in startTransition so React keeps inputs and clicks responsive while heavy UI
+updates run in the background. isPending drives loading indicators. It's React
+18 concurrent scheduling — similar goal to useDeferredValue, but I control the
+update and get a pending flag. I often keep fast input state separate from
+transitioned filter state."
+
+
+--------------------------------------------------------------------------------
+2-MINUTE DEEP ANSWER
+--------------------------------------------------------------------------------
+
+1. API — [isPending, startTransition]
+2. Mark low-priority state updates
+3. isPending for UX during transition
+4. vs useDeferredValue — wrap setState vs defer value
+5. vs debounce — priority vs fixed delay
+6. Split urgent vs transition state for controlled inputs
+7. React 18 concurrent rendering
+
+
+--------------------------------------------------------------------------------
+FOLLOW-UP Q&A
+--------------------------------------------------------------------------------
+
+Q: Does startTransition batch updates?
+A: Multiple setStates in one startTransition batch as transition updates.
+
+Q: Multiple transitions?
+A: Yes; isPending true if any transition pending.
+
+Q: Class components?
+A: No hook — use hook in function components only.
+
+Q: Server Components?
+A: useTransition is client-only hook.
+
+
+--------------------------------------------------------------------------------
+MENTAL MODEL
+--------------------------------------------------------------------------------
+
+  Urgent:     setInput(value)     → user sees keystroke immediately
+  Transition: startTransition(() => setFilter(value)) → heavy list later
+  isPending:  "slow part still working"
+
+useTransition = "tell React this setState can wait; keep the UI alive first"
